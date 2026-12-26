@@ -1,6 +1,6 @@
 #include "Renderer.hpp"
 #include "TextLayout.hpp"
-
+#include <algorithm>
 namespace sjtu {
 
 //我们在Render中保留了所有需要用到控制序列的部分逻辑,你不应该修改它们.
@@ -41,24 +41,45 @@ std::string Renderer::Render(const Buffer& buffer, const Window& window, const R
 
     for (std::size_t screen_row = 0; screen_row < viewport.rows_; ++screen_row) {
        //这里是提示2中的部分
+       const auto buffer_row = viewport.top_ + screen_row;
+       if (buffer_row < buffer.GetLineCount()) {
+              const auto expanded = ExpandForDisplay(buffer.GetLineAt(buffer_row));
+              const auto expanded_view = std::string_view(expanded);
+              const auto visivle_line = viewport.left_ < expanded_view.size() ? expanded_view.substr(viewport.left_, width) : std::string_view{};
+              AppendClearedLine(frame, visivle_line, width, true);
+       } else {
+              AppendClearedLine(frame, "~", width, true);
+       }
+
     }
 
     std::string bottom;
-    //if (state.mode_ == Mode::CommandLine) {
-        //bottom = ":" + state.command_;
-    //} else if (!state.message_.empty()) {
-        //bottom = state.message_;
-    //} else if (state.mode_ == Mode::Insert) {
-        //bottom = "-- INSERT --";
-    //}
-    //AppendClearedLine(frame, bottom, width, false);
+    if (state.mode_ == Mode::CommandLine) {
+        bottom = ":" + state.command_;
+    } else if (!state.message_.empty()) {
+        bottom = state.message_;
+    } else if (state.mode_ == Mode::Insert) {
+        bottom = "-- INSERT --";
+    }
+    AppendClearedLine(frame, bottom, width, false);
     //这里是提示3中的部分
     //我们只会在CommandMode的时候检查一下底部的命令内容,在NormalMode不会看底部,所以message你可以随意写
 
     std::size_t cursor_row{0};
     std::size_t cursor_column{0};
 
-    //计算cursor_row和cursor_column即可    
+    //计算cursor_row和cursor_column即可
+    if (state.mode_ == Mode::CommandLine) {
+        cursor_row = viewport.rows_ + 1;
+        cursor_column = std::min<std::size_t>(bottom.size() + 1, width);
+    } else {
+        const auto& cursor = window.GetCursor();
+        const auto& line = buffer.GetLineAt(cursor.row_);
+        const auto buffer_column = std::min(cursor.column_, line.size());
+        const auto screen_column = BufferColumnToRenderColumn(line, buffer_column);
+        cursor_row = cursor.row_ >= viewport.top_ ? std::min(cursor.row_ - viewport.top_ + 1, viewport.rows_) : 1;
+        cursor_column = screen_column >= viewport.left_ ? std::min(screen_column - viewport.left_ + 1, width) : 1;
+    }
 
     frame += CursorSequence(cursor_row, cursor_column);
     frame += "\x1b[?25h";
@@ -68,6 +89,18 @@ std::string Renderer::Render(const Buffer& buffer, const Window& window, const R
 std::string Renderer::ExpandForDisplay(std::string_view line) {
     //从左到右扫描buffer中一整行的实际内容,并扩展到render应该输出的视图
     //你应该在Render中调用这个函数,并把函数返回的结果按照视口剪切用于Render的某些行
-    return {};
+    std::string expanded;
+    std::size_t screen_column = 0;
+    for (const auto value : line) {
+        const auto next_column = NextScreenColumn(screen_column, value);
+        if (value == '\t') {
+            expanded.append(next_column - screen_column, ' ');
+        } else {
+            expanded.push_back(value);
+        }
+        screen_column = next_column;
+    }
+    return expanded;
 }
+
 } // namespace sjtu
